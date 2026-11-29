@@ -1,5 +1,19 @@
 import * as fs from "fs";
 import { Client } from "ssh2";
+/**
+ * Result of a remote command execution.
+ *
+ * `code` is the exit code reported by the SSH stream's `close` event, or
+ * `null` when the command never ran to completion (no connection, exec
+ * error, or termination by a signal — see `signal`). Callers must decide
+ * success/failure from `code`, not by parsing `stdout`/`stderr`.
+ */
+export interface SSHCommandResult {
+  stdout: string;
+  stderr: string;
+  code: number | null;
+  signal?: string;
+}
 
 /**
  * Singleton class to manage SSH connections
@@ -143,20 +157,28 @@ class SSHManager {
   /**
    * Execute command on connected server
    * @param command Command to execute
+   * @returns The command's stdout, stderr and exit code. `code` is `0` on
+   * success and non-zero (or `null` if the command never completed) on
+   * failure — callers must use it to decide the outcome instead of
+   * inferring success from the absence of stderr.
    */
-  public async execute(command: string): Promise<string> {
+  public async execute(command: string): Promise<SSHCommandResult> {
     if (!this.isConnected() || !this.sshClient) {
-      return "Error: No active SSH connection. Please connect first.";
+      return {
+        stdout: "",
+        stderr: "No active SSH connection. Please connect first.",
+        code: null,
+      };
     }
 
-    return new Promise<string>((resolve) => {
+    return new Promise<SSHCommandResult>((resolve) => {
       try {
         this.sshClient!.exec(command, (err, stream) => {
           if (err) {
             this.connected = false;
             const errorMessage = err.message || String(err);
             console.error(`SSH command error: ${errorMessage}`);
-            resolve(`SSH Command Error: ${errorMessage}`);
+            resolve({ stdout: "", stderr: errorMessage, code: null });
             return;
           }
 
@@ -164,13 +186,17 @@ class SSHManager {
           let stderr = "";
 
           stream
-            .on("close", (code: number) => {
+            .on("close", (code: number, signal: string) => {
               console.error(`Command completed with exit code: ${code}`);
-              if (stderr) {
-                resolve(`Error: ${stderr}\nOutput: ${stdout}`);
-              } else {
-                resolve(stdout);
-              }
+              resolve({
+                stdout,
+                stderr,
+                // ssh2 reports no numeric code when the command is killed
+                // by a signal; normalize that to null so callers can rely
+                // on `code === 0` meaning success.
+                code: typeof code === "number" ? code : null,
+                signal: signal || undefined,
+              });
             })
             .on("data", (data: Buffer) => {
               const chunk = data.toString();
@@ -191,7 +217,7 @@ class SSHManager {
         const errorMessage =
           error instanceof Error ? error.message : String(error);
         console.error(`SSH execute exception: ${errorMessage}`);
-        resolve(`SSH Execution Error: ${errorMessage}`);
+        resolve({ stdout: "", stderr: errorMessage, code: null });
       }
     });
   }

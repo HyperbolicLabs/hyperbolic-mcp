@@ -682,19 +682,31 @@ server.tool(
 
       // console.log(`Executing remote command: ${command}`);
       const result = await sshManager.execute(command);
+      const succeeded = result.code === 0;
 
       return {
         content: [
           {
             type: "text",
-            text: JSON.stringify({
-              status: result.startsWith("Error:") || result.startsWith("SSH Command Error:") ? "error" : "success",
-              command,
-              output: result || "(Command executed with no output)"
-            }, null, 2)
+            text: JSON.stringify(
+              {
+                status: succeeded ? "success" : "error",
+                command,
+                output:
+                  result.stdout ||
+                  (succeeded
+                    ? "(Command executed with no output)"
+                    : "(Command produced no output)"),
+                ...(result.stderr ? { stderr: result.stderr } : {}),
+                exit_code: result.code,
+                ...(result.signal ? { signal: result.signal } : {}),
+              },
+              null,
+              2
+            ),
           },
         ],
-        isError: result.startsWith("Error:") || result.startsWith("SSH Command Error:"),
+        isError: !succeeded,
       };
     } catch (error) {
       console.error("SSH command execution error:", error);

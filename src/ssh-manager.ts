@@ -144,19 +144,34 @@ class SSHManager {
    * Execute command on connected server
    * @param command Command to execute
    */
-  public async execute(command: string): Promise<string> {
+  public async executeWithResult(command: string): Promise<{
+    exitCode: number | null;
+    stdout: string;
+    stderr: string;
+    error?: string;
+  }> {
     if (!this.isConnected() || !this.sshClient) {
-      return "Error: No active SSH connection. Please connect first.";
+      return {
+        exitCode: null,
+        stdout: "",
+        stderr: "",
+        error: "Error: No active SSH connection. Please connect first.",
+      };
     }
 
-    return new Promise<string>((resolve) => {
+    return new Promise((resolve) => {
       try {
         this.sshClient!.exec(command, (err, stream) => {
           if (err) {
             this.connected = false;
             const errorMessage = err.message || String(err);
             console.error(`SSH command error: ${errorMessage}`);
-            resolve(`SSH Command Error: ${errorMessage}`);
+            resolve({
+              exitCode: null,
+              stdout: "",
+              stderr: "",
+              error: `SSH Command Error: ${errorMessage}`,
+            });
             return;
           }
 
@@ -164,13 +179,9 @@ class SSHManager {
           let stderr = "";
 
           stream
-            .on("close", (code: number) => {
+            .on("close", (code: number | null) => {
               console.error(`Command completed with exit code: ${code}`);
-              if (stderr) {
-                resolve(`Error: ${stderr}\nOutput: ${stdout}`);
-              } else {
-                resolve(stdout);
-              }
+              resolve({ exitCode: code ?? null, stdout, stderr });
             })
             .on("data", (data: Buffer) => {
               const chunk = data.toString();
@@ -191,9 +202,25 @@ class SSHManager {
         const errorMessage =
           error instanceof Error ? error.message : String(error);
         console.error(`SSH execute exception: ${errorMessage}`);
-        resolve(`SSH Execution Error: ${errorMessage}`);
+        resolve({
+          exitCode: null,
+          stdout: "",
+          stderr: "",
+          error: `SSH Execution Error: ${errorMessage}`,
+        });
       }
     });
+  }
+
+  public async execute(command: string): Promise<string> {
+    const result = await this.executeWithResult(command);
+    if (result.error) {
+      return result.error;
+    }
+    if (result.stderr) {
+      return `Error: ${result.stderr}\nOutput: ${result.stdout}`;
+    }
+    return result.stdout;
   }
 
   /**
